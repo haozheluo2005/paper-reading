@@ -1,4 +1,4 @@
-"""Find paper candidates and retrieve a readable copy of an arXiv paper."""
+"""Find papers and related GitHub repositories, or fetch a readable arXiv paper."""
 
 import argparse
 import gzip
@@ -8,6 +8,7 @@ import re
 import sys
 import tempfile
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
@@ -92,6 +93,22 @@ def search(query, *, limit=5, include_abstract=False):
     return result
 
 
+def search_repositories(query, limit):
+    if not query.strip() or not 1 <= limit <= 100:
+        raise ValueError("请输入 GitHub 检索词，候选仓库数应为 1 到 100")
+    params = {"q": query, "sort": "stars", "order": "desc", "per_page": limit}
+    page = json.loads(download("https://api.github.com/search/repositories?" + urlencode(params)))
+    repositories = [
+        {
+            "name": repo["full_name"], "description": repo.get("description"), "url": repo["html_url"],
+            "stars": repo["stargazers_count"], "license": (repo.get("license") or {}).get("spdx_id"),
+        }
+        for repo in page["items"]
+    ]
+    return {"checkedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "incomplete": page["incomplete_results"], "repositories": repositories}
+
+
 def fetch(pid, cache):
     folder = cache / pid.replace("/", "--")
     sources = [
@@ -134,6 +151,9 @@ def main():
     topic = commands.add_parser("topic", help="按研究方向检索候选，带摘要和原文链接")
     topic.add_argument("query")
     topic.add_argument("--limit", type=int, default=10, help="本次检索的候选篇数")
+    repos = commands.add_parser("repos", help="按 star 从高到低查找术语相关的 GitHub 仓库")
+    repos.add_argument("query", help="GitHub 仓库检索词，可带搜索限定符")
+    repos.add_argument("--limit", type=int, default=10, help="候选仓库数，1 到 100")
     read = commands.add_parser("fetch")
     read.add_argument("id_or_url")
     read.add_argument("--cache", type=Path, default=Path(".paper-reading-cache"))
@@ -143,6 +163,8 @@ def main():
             result = search(args.title)
         elif args.command == "topic":
             result = search(args.query, limit=args.limit, include_abstract=True)
+        elif args.command == "repos":
+            result = search_repositories(args.query, args.limit)
         else:
             result = fetch(paper_id(args.id_or_url), args.cache)
         print(json.dumps(result, ensure_ascii=False, indent=2))

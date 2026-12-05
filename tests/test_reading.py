@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from datetime import datetime
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -14,6 +15,20 @@ import source
 
 
 class ReadingTests(unittest.TestCase):
+    def test_repo_search_preserves_qualifiers_and_partial_github_results(self):
+        query = "C++ transformer in:description"
+        repo = {"full_name": "org/tutorial", "html_url": "https://github.com/org/tutorial",
+                "stargazers_count": 47, "license": None}
+        page = {"incomplete_results": True, "items": [repo]}
+        with patch.object(source, "download", return_value=json.dumps(page)) as get:
+            result = source.search_repositories(query, 3)
+        params = parse_qs(urlsplit(get.call_args.args[0]).query)
+        self.assertEqual(params, {"q": [query], "sort": ["stars"], "order": ["desc"], "per_page": ["3"]})
+        self.assertTrue(result["incomplete"])
+        candidate, = result["repositories"]
+        self.assertEqual((candidate["stars"], candidate["license"]), (47, None))
+        self.assertIsNotNone(datetime.fromisoformat(result["checkedAt"]).tzinfo)
+
     def test_topic_cli_supplies_screening_evidence_and_preserves_title_search(self):
         paper = {"id": "2601.03515", "title": "A", "authors": [{"name": "B"}],
                  "publishedAt": "2026-01-07", "summary": "Study of topic C"}
